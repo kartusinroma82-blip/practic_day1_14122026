@@ -1,0 +1,367 @@
+﻿#include <iostream>
+#include <cstdlib>
+#include <ctime>
+#include <string>
+#include <windows.h>
+
+const int WIDTH = 40;
+const int HEIGHT = 20;
+const int TOTAL_LEVELS = 5;
+
+int playerX = 1, playerY = 1;
+int potions = 0;
+int health = 5;
+const int MAX_HEALTH = 5;
+bool hasKey = false;
+char underPlayer = '.';
+int level = 1;
+
+const int MAX_MONSTERS = 3;
+int monsterX[MAX_MONSTERS];
+int monsterY[MAX_MONSTERS];
+bool monsterAlive[MAX_MONSTERS];
+int monsterCount = 0;
+
+int moveDelay = 6;
+int tickCounter = 0;
+
+std::string message = "";
+int messageTimer = 0;
+
+char map[HEIGHT][WIDTH + 1];
+
+void showMessage(const std::string& text, int duration = 10) {
+    message = text;
+    messageTimer = duration;
+}
+
+int aliveCount() {
+    int n = 0;
+    for (int i = 0; i < monsterCount; ++i)
+        if (monsterAlive[i]) n++;
+    return n;
+}
+
+// полоска сердечек: ♥♥♥♥♡
+std::string healthBar() {
+    std::string bar;
+    for (int i = 0; i < MAX_HEALTH; ++i)
+        bar += (i < health) ? "\u2665" : "\u2661";
+    return bar;
+}
+
+void drawMap() {
+    system("cls");
+    std::cout << "=== ВЕРСИЯ С НАДПИСЯМИ ===\n";   // метка для проверки, потом можно удалить
+    for (int i = 0; i < HEIGHT; ++i)
+        std::cout << map[i] << '\n';
+    std::cout << "Уровень: " << level << " из " << TOTAL_LEVELS
+        << " | Монстров осталось: " << aliveCount() << "\n";
+    std::cout << "Здоровье: " << health << "/" << MAX_HEALTH << " " << healthBar()
+        << " | Аптечки про запас: " << potions
+        << " | Ключ: " << (hasKey ? "есть" : "нет") << "\n";
+    std::cout << "WASD — движение | E — подобрать | ПРОБЕЛ — удар мечом | H — выпить аптечку | X — выход\n";
+    if (messageTimer > 0) {
+        std::cout << ">>> " << message << " <<<\n";
+        messageTimer--;
+    }
+}
+
+void placeItem(char item) {
+    while (true) {
+        int cx = std::rand() % (WIDTH - 2) + 1;
+        int cy = std::rand() % (HEIGHT - 2) + 1;
+        if (map[cy][cx] == '.') {
+            map[cy][cx] = item;
+            return;
+        }
+    }
+}
+
+void spawnMonsters() {
+    if (level <= 2)      monsterCount = 1;
+    else if (level <= 4) monsterCount = 2;
+    else                 monsterCount = 3;
+
+    for (int i = 0; i < monsterCount; ++i) {
+        monsterAlive[i] = true;
+        while (true) {
+            int cx = std::rand() % (WIDTH - 2) + 1;
+            int cy = std::rand() % (HEIGHT - 2) + 1;
+            if (map[cy][cx] == '.' && (std::abs(cx - playerX) + std::abs(cy - playerY)) > 8) {
+                monsterX[i] = cx;
+                monsterY[i] = cy;
+                map[cy][cx] = 'M';
+                break;
+            }
+        }
+    }
+}
+
+void setMonsterSpeed() {
+    switch (level) {
+    case 1: moveDelay = 6; break;
+    case 2: moveDelay = 5; break;
+    case 3: moveDelay = 4; break;
+    case 4: moveDelay = 3; break;
+    case 5: moveDelay = 2; break;
+    }
+    tickCounter = 0;
+}
+
+void moveMonsters() {
+    for (int i = 0; i < monsterCount; ++i) {
+        if (!monsterAlive[i]) continue;
+
+        int distX = playerX - monsterX[i];
+        int distY = playerY - monsterY[i];
+
+        int dx = 0, dy = 0;
+        if (std::abs(distX) > std::abs(distY)) dx = (distX > 0) ? 1 : -1;
+        else                                   dy = (distY > 0) ? 1 : -1;
+
+        int nx = monsterX[i] + dx;
+        int ny = monsterY[i] + dy;
+
+        if (map[ny][nx] != '.' && map[ny][nx] != '@') {
+            nx = monsterX[i];
+            ny = monsterY[i];
+            if (distX != 0) {
+                int alt = monsterX[i] + (distX > 0 ? 1 : -1);
+                if (map[monsterY[i]][alt] == '.' || map[monsterY[i]][alt] == '@') nx = alt;
+            }
+            if (nx == monsterX[i] && distY != 0) {
+                int alt = monsterY[i] + (distY > 0 ? 1 : -1);
+                if (map[alt][monsterX[i]] == '.' || map[alt][monsterX[i]] == '@') ny = alt;
+            }
+            if (nx == monsterX[i] && ny == monsterY[i]) continue;
+        }
+
+        if (map[ny][nx] == '@') {
+            health--;
+            showMessage("МОНСТР УКУСИЛ ТЕБЯ! Здоровье: " + std::to_string(health) + "/" + std::to_string(MAX_HEALTH));
+            if (health <= 0) {
+                system("cls");
+                std::cout << "\n  R.I.P.\n";
+                std::cout << "  Тебя поймали на уровне " << level << ".\n\n";
+                exit(0);
+            }
+            continue;
+        }
+
+        map[monsterY[i]][monsterX[i]] = '.';
+        monsterX[i] = nx;
+        monsterY[i] = ny;
+        map[ny][nx] = 'M';
+    }
+}
+
+// подбор аптечки: сразу +1 хп, а если здоровье полное — в запас
+void pickPotion() {
+    if (health < MAX_HEALTH) {
+        health++;
+        showMessage("Аптечка! +1 хп. Здоровье: " + std::to_string(health) + "/" + std::to_string(MAX_HEALTH));
+    }
+    else {
+        potions++;
+        showMessage("Здоровье полное — аптечка в запас (сейчас: " + std::to_string(potions) + "). Выпить на H.");
+    }
+}
+
+void generateLevel() {
+    playerX = 1;
+    playerY = 1;
+    hasKey = false;
+    underPlayer = '.';
+
+    for (int i = 0; i < HEIGHT; ++i) {
+        for (int j = 0; j < WIDTH; ++j) {
+            if (i == 0 || i == HEIGHT - 1 || j == 0 || j == WIDTH - 1)
+                map[i][j] = '#';
+            else
+                map[i][j] = '.';
+        }
+        map[i][WIDTH] = '\0';
+    }
+
+    int potionCount = std::rand() % 3 + 1;
+    for (int i = 0; i < potionCount; ++i) placeItem('+');
+    placeItem('K');
+
+    setMonsterSpeed();
+    spawnMonsters();
+
+    int side = std::rand() % 4;
+    int pos = std::rand() % (WIDTH - 4) + 2;
+    int posV = std::rand() % (HEIGHT - 4) + 2;
+    if (side == 0)      map[0][pos] = 'D';
+    else if (side == 1) map[HEIGHT - 1][pos] = 'D';
+    else if (side == 2) map[posV][0] = 'D';
+    else                map[posV][WIDTH - 1] = 'D';
+
+    map[playerY][playerX] = '@';
+    drawMap();
+}
+
+void showWinScreen() {
+    system("cls");
+    std::cout << "\n";
+    std::cout << "  ##   #  # ##### #   #  ##### #   #  ###  #   #\n";
+    std::cout << " #  #  #  #   #   #   #  #     #   # #   # #   #\n";
+    std::cout << "#    # #  #   #   #   #  #     #   # #   # #   #\n";
+    std::cout << "###### #  #   #   #   #  ####  #   # #   # #   #\n";
+    std::cout << "#    # #  #   #    # #   #      # #  #   #  # #\n";
+    std::cout << "#    # #  #   #     #    #       #    ###    #\n";
+    std::cout << "\n";
+    std::cout << "=============================================\n";
+    std::cout << "  Ты прошёл все " << TOTAL_LEVELS << " полей и вырвался на свободу!\n";
+    std::cout << "  Здоровье: " << health << "/" << MAX_HEALTH << " | Аптечек в запасе: " << potions << "\n";
+    std::cout << "=============================================\n";
+}
+
+int main() {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+
+    std::srand(std::time(nullptr));
+    generateLevel();
+
+    while (true) {
+        if (GetAsyncKeyState('X') & 0x8000) break;
+
+        // ----- движение -----
+        int nx = playerX, ny = playerY;
+        if (GetAsyncKeyState('W') & 0x8000) ny = playerY - 1;
+        if (GetAsyncKeyState('S') & 0x8000) ny = playerY + 1;
+        if (GetAsyncKeyState('A') & 0x8000) nx = playerX - 1;
+        if (GetAsyncKeyState('D') & 0x8000) nx = playerX + 1;
+
+        if (nx != playerX || ny != playerY) {
+            char target = map[ny][nx];
+
+            if (target == 'D' && !hasKey) {
+                showMessage("Дверь заперта! Нужен золотой ключ.");
+                drawMap();
+                Sleep(700);
+                continue;
+            }
+
+            if (target == 'D' && hasKey) {
+                if (level == TOTAL_LEVELS) {
+                    showWinScreen();
+                    return 0;
+                }
+                level++;
+                if (health < MAX_HEALTH) health++;
+                showMessage("Дверь открыта! Уровень " + std::to_string(level) + " из " + std::to_string(TOTAL_LEVELS) + "!");
+                Sleep(1200);
+                generateLevel();
+                continue;
+            }
+
+            if (target == '#' || target == 'M') continue;
+
+            map[playerY][playerX] = underPlayer;
+            playerX = nx;
+            playerY = ny;
+            underPlayer = map[playerY][playerX];
+            map[playerY][playerX] = '@';
+
+            drawMap();
+        }
+
+        // ----- монстры ходят по своему таймеру -----
+        tickCounter++;
+        if (tickCounter >= moveDelay) {
+            tickCounter = 0;
+            moveMonsters();
+            drawMap();
+        }
+
+        // ----- удар мечом (ПРОБЕЛ) -----
+        if (GetAsyncKeyState(VK_SPACE) & 0x8000) {
+            bool hit = false;
+            int dirs[4][2] = { {0,-1},{0,1},{-1,0},{1,0} };
+            for (int i = 0; i < monsterCount && !hit; ++i) {
+                if (!monsterAlive[i]) continue;
+                for (auto& d : dirs) {
+                    if (monsterX[i] == playerX + d[0] && monsterY[i] == playerY + d[1]) {
+                        monsterAlive[i] = false;
+                        map[monsterY[i]][monsterX[i]] = '.';
+                        hit = true;
+                        showMessage("МОНСТР ПОВЕРЖЕН!");
+                        break;
+                    }
+                }
+            }
+            if (!hit) showMessage("Меч свистит по воздуху — рядом никого.");
+            Sleep(200);
+            drawMap();
+        }
+
+        // ----- подбор (E) -----
+        if (GetAsyncKeyState('E') & 0x8000) {
+            if (underPlayer == '+') {
+                underPlayer = '.';
+                pickPotion();          // аптечка сразу лечит
+            }
+            else if (underPlayer == 'K') {
+                hasKey = true;
+                underPlayer = '.';
+                showMessage("ЗОЛОТОЙ КЛЮЧ у тебя! Найди дверь!");
+            }
+            else {
+                char found = 0;
+                int fx = 0, fy = 0;
+                int dirs[4][2] = { {0,-1},{0,1},{-1,0},{1,0} };
+                for (auto& d : dirs) {
+                    char c = map[playerY + d[1]][playerX + d[0]];
+                    if (c == '+' || c == 'K') {
+                        found = c;
+                        fx = d[0];
+                        fy = d[1];
+                        break;
+                    }
+                }
+                if (found == '+') {
+                    map[playerY + fy][playerX + fx] = '.';
+                    pickPotion();
+                }
+                else if (found == 'K') {
+                    hasKey = true;
+                    map[playerY + fy][playerX + fx] = '.';
+                    showMessage("Подобрал золотой ключ рядом! Найди дверь!");
+                }
+                else {
+                    showMessage("Здесь нечего поднимать.");
+                }
+            }
+            drawMap();
+            Sleep(300);
+        }
+
+        // ----- выпить аптечку из запаса (H) -----
+        if (GetAsyncKeyState('H') & 0x8000) {
+            if (potions > 0 && health < MAX_HEALTH) {
+                potions--;
+                health++;
+                showMessage("Глотнул аптечку! Здоровье: " + std::to_string(health) + "/" + std::to_string(MAX_HEALTH));
+            }
+            else if (potions > 0) {
+                showMessage("Здоровье и так полное!");
+            }
+            else {
+                showMessage("Аптечек в запасе нет!");
+            }
+            drawMap();
+            Sleep(300);
+        }
+
+        Sleep(100);
+    }
+
+    system("cls");
+    std::cout << "Игра окончена. Ты остановился на уровне " << level << " из " << TOTAL_LEVELS << "\n";
+    return 0;
+}
+
